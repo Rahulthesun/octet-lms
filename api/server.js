@@ -179,6 +179,12 @@ app.get("/", (req, res) => {
   res.json({ message: "Chemistry@OCTET API is running !!" });
 });
 
+// Used by Coolify's health check. Deliberately does not touch the database,
+// so a slow or quota-limited DB does not make the container look dead.
+app.get("/health", (req, res) => {
+  res.json({ status: "ok" });
+});
+
 // ── 404 handler ───────────────────────────────────────────────
 // If no route matched, Express falls through to here.
 // The order matters – this must come AFTER all route definitions.
@@ -202,6 +208,13 @@ app.use((err, req, res, next) => {
 // ── Start listening ───────────────────────────────────────────
 const PORT = process.env.PORT || 8000;
 
+// Background jobs (emails, reports, auto-grading) run only in the process
+// where ENABLE_SCHEDULERS is not "false". Run exactly ONE production API
+// process with schedulers on; any staging copy pointed at the same database
+// must set ENABLE_SCHEDULERS=false, or students get duplicate emails.
+const SCHEDULERS_ON = process.env.ENABLE_SCHEDULERS !== "false";
+if (!SCHEDULERS_ON) console.log("Background schedulers disabled (ENABLE_SCHEDULERS=false)");
+
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on http://0.0.0.0:${PORT}`);
 
@@ -209,35 +222,35 @@ app.listen(PORT, "0.0.0.0", () => {
   // classes whose scheduled end + configured delay has passed and
   // calculates/writes their attendance automatically. See
   // services/onlineAttendanceSync.service.js.
-  startAttendanceSyncScheduler();
+  if (SCHEDULERS_ON) startAttendanceSyncScheduler();
 
   // Same-day "your ward is absent" parent alerts — checks periodically for
   // sessions whose class has actually ended. See
   // services/absenceNotifyScheduler.service.js.
-  startAbsenceNotifyScheduler();
+  if (SCHEDULERS_ON) startAbsenceNotifyScheduler();
 
   // Monthly attendance PDF report to father/mother/student — checks
   // periodically for the last day of the month at/after 6:30 PM IST. See
   // services/parentReportScheduler.service.js.
-  startMonthlyReportScheduler();
+  if (SCHEDULERS_ON) startMonthlyReportScheduler();
 
   // Safety net for MCQ test attempts that were never explicitly submitted
   // (closed tab, lost connection) — auto-grades them once their test's
   // scheduled end has passed. See services/testAutoSubmitScheduler.service.js.
-  startTestAutoSubmitScheduler();
+  if (SCHEDULERS_ON) startTestAutoSubmitScheduler();
 
   // Sends result-report emails deferred while a test was still open for
   // other students, the moment its window closes. See
   // services/testResultReportScheduler.service.js.
-  startTestResultReportScheduler();
+  if (SCHEDULERS_ON) startTestResultReportScheduler();
 
   // Test-starting-soon and task-due-soon in-app/email reminders. See
   // services/notificationReminders.service.js.
-  startNotificationRemindersScheduler();
+  if (SCHEDULERS_ON) startNotificationRemindersScheduler();
 
   // Graduation archive: moves students whose graduation date has arrived
   // into Alumni. Access is already blocked by the auth middleware from the
   // date itself; this job is the tidy-up. See services/alumniScheduler.service.js.
-  startAlumniScheduler();
+  if (SCHEDULERS_ON) startAlumniScheduler();
 });
 // trigger nodemon restart
